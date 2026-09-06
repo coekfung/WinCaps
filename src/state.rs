@@ -35,7 +35,7 @@ impl Press {
             return None;
         }
         self.handled = true;
-        (!self.caps).then_some(Action::Caps(true))
+        Some(Action::Caps(!self.caps))
     }
 
     pub fn release(mut self, now: u32) -> Option<Action> {
@@ -79,12 +79,17 @@ mod tests {
             Press::new(0, false, 350).release(350),
             Some(Action::Caps(true))
         );
-        assert_eq!(Press::new(0, true, 350).release(350), None);
-        let mut press = Press::new(0, false, 350);
-        assert_eq!(press.hold(349), None);
-        assert_eq!(press.hold(350), Some(Action::Caps(true)));
-        assert_eq!(press.hold(700), None);
-        assert_eq!(press.release(701), None);
+        assert_eq!(
+            Press::new(0, true, 350).release(350),
+            Some(Action::Caps(false))
+        );
+        for caps in [false, true] {
+            let mut press = Press::new(0, caps, 350);
+            assert_eq!(press.hold(349), None);
+            assert_eq!(press.hold(350), Some(Action::Caps(!caps)));
+            assert_eq!(press.hold(700), None);
+            assert_eq!(press.release(701), None);
+        }
     }
 
     #[test]

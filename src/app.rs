@@ -3,7 +3,10 @@ use crate::{
     osd::{self, Osd},
     settings::{self, HOLD_PRESETS, Settings},
 };
-use std::{cell::RefCell, mem::size_of};
+use std::{
+    cell::{Cell, RefCell},
+    mem::size_of,
+};
 use windows::{
     Win32::{
         Foundation::*,
@@ -24,14 +27,16 @@ const STARTUP: usize = 4;
 const HOLD_FIRST: usize = 10;
 const SESSION_TIMER: usize = 1;
 
-thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+}
 
 struct App {
     worker: Worker,
     osd: Osd,
     tray: NOTIFYICONDATAW,
     paused: bool,
-    taskbar_created: u32,
     settings: Settings,
     session_registered: bool,
 }
@@ -44,6 +49,7 @@ pub fn run() -> Result<()> {
             return Ok(());
         }
         let instance = GetModuleHandleW(None)?;
+        TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         let class = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
             hInstance: instance.into(),
@@ -91,7 +97,6 @@ pub fn run() -> Result<()> {
                     osd,
                     tray,
                     paused: false,
-                    taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
                     settings,
                     session_registered: register_session(window),
                 })
@@ -326,17 +331,56 @@ unsafe extern "system" fn window_proc(
                     let _ = app.osd.draw();
                 }
             }),
-            _ => {
+            _ if message != 0 && message == TASKBAR_CREATED.get() => {
                 APP.with_borrow(|app| {
-                    if let Some(app) = app
-                        && message == app.taskbar_created
-                    {
+                    if let Some(app) = app {
                         let _ = Shell_NotifyIconW(NIM_ADD, &app.tray);
                     }
                 });
                 return DefWindowProcW(window, message, wparam, lparam);
             }
+            // Window positioning can synchronously reenter here while App is borrowed.
+            _ => return DefWindowProcW(window, message, wparam, lparam),
         }
         LRESULT(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_callbacks_allow_borrowed_app() {
+        // SAFETY: This thread creates and destroys a hidden window with our window procedure.
+        unsafe {
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(window_proc),
+                hInstance: GetModuleHandleW(None).unwrap().into(),
+                lpszClassName: w!("WinCaps.ReentryTest"),
+                ..Default::default()
+            };
+            assert_ne!(RegisterClassW(&class), 0);
+            APP.with_borrow_mut(|_| {
+                let window = CreateWindowExW(
+                    WS_EX_TOOLWINDOW,
+                    class.lpszClassName,
+                    w!(""),
+                    WS_POPUP,
+                    0,
+                    0,
+                    100,
+                    50,
+                    None,
+                    None,
+                    Some(class.hInstance),
+                    None,
+                )
+                .unwrap();
+                SetWindowPos(window, Some(HWND_TOPMOST), 10, 10, 100, 50, SWP_NOACTIVATE).unwrap();
+                DestroyWindow(window).unwrap();
+            });
+            UnregisterClassW(class.lpszClassName, Some(class.hInstance)).unwrap();
+        }
     }
 }

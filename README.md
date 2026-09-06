@@ -1,6 +1,6 @@
 # WinCaps
 
-Tap CapsLock to switch input mode; hold to enable Caps Lock.
+Tap CapsLock to switch input mode; hold to toggle Caps Lock.
 Requires Windows 11 22H2 (Build 22621) or later, x64.
 
 ## Use
@@ -16,9 +16,9 @@ WinCaps sends this shortcut without changing your input method settings.
 | Gesture | Action |
 |---|---|
 | Tap while Caps Lock is off | Send Ctrl+Space |
-| Hold (350 ms by default) | Enable Caps Lock |
+| Hold while Caps Lock is off (350 ms by default) | Enable Caps Lock |
 | Tap while Caps Lock is on | Disable Caps Lock without switching input mode |
-| Hold while Caps Lock is on | Leave it enabled |
+| Hold while Caps Lock is on | Disable Caps Lock without switching input mode |
 
 A brief status card appears when Caps Lock changes, without taking focus.
 Shortcuts that start with Ctrl, Shift, Alt, or Win held pass through normally.
