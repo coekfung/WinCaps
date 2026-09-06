@@ -167,6 +167,19 @@ fn caps_on() -> bool {
     unsafe { GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 }
 }
 
+fn chinese_input(window: HWND) -> bool {
+    // SAFETY: Query the foreground window's thread, not this hook thread's input language.
+    unsafe {
+        let thread = GetWindowThreadProcessId(window, None);
+        thread != 0 && is_chinese_layout(GetKeyboardLayout(thread))
+    }
+}
+
+fn is_chinese_layout(layout: HKL) -> bool {
+    // PRIMARYLANGID: all Chinese sublanguages share primary language 0x04.
+    layout.0 as usize & 0x03ff == 0x04
+}
+
 unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: Windows supplies a KBDLLHOOKSTRUCT for HC_ACTION, valid during this callback.
     unsafe {
@@ -207,12 +220,13 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
                 if state.press.is_some() {
                     return true;
                 }
-                if state.paused || modifiers_down() {
+                let foreground = GetForegroundWindow();
+                if state.paused || modifiers_down() || !chinese_input(foreground) {
                     state.passthrough = true;
                     return false;
                 }
                 state.press = Some(Press::new(event.time, caps_on(), state.hold_ms));
-                state.foreground = GetForegroundWindow();
+                state.foreground = foreground;
                 if SetTimer(Some(state.window), HOLD_TIMER, state.hold_ms, None) == 0 {
                     state.press = None;
                     state.passthrough = true;
@@ -224,7 +238,10 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
                     return false;
                 };
                 let _ = KillTimer(Some(state.window), HOLD_TIMER);
-                if GetForegroundWindow() != state.foreground || modifiers_down() {
+                if GetForegroundWindow() != state.foreground
+                    || modifiers_down()
+                    || !chinese_input(state.foreground)
+                {
                     press.cancel();
                 }
                 if let Some(action) = press.release(event.time) {
@@ -297,7 +314,10 @@ unsafe extern "system" fn window_proc(
                 STATE.with_borrow_mut(|state| {
                     let state = state.as_mut().unwrap();
                     if let Some(press) = &mut state.press {
-                        if GetForegroundWindow() != state.foreground || modifiers_down() {
+                        if GetForegroundWindow() != state.foreground
+                            || modifiers_down()
+                            || !chinese_input(state.foreground)
+                        {
                             press.cancel();
                         }
                         if let Some(action) = press.hold(GetTickCount()) {
@@ -312,7 +332,10 @@ unsafe extern "system" fn window_proc(
             EXECUTE => {
                 let allowed = STATE.with_borrow(|state| {
                     let state = state.as_ref().unwrap();
-                    !state.paused && HWND(lparam.0 as _) == GetForegroundWindow()
+                    let foreground = HWND(lparam.0 as _);
+                    !state.paused
+                        && foreground == GetForegroundWindow()
+                        && chinese_input(foreground)
                 });
                 if allowed && !modifiers_down() {
                     if wparam.0 == 0 {
@@ -378,5 +401,20 @@ unsafe extern "system" fn window_proc(
             _ => return DefWindowProcW(window, message, wparam, lparam),
         }
         LRESULT(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chinese_input_languages() {
+        for layout in [0x0804usize, 0x0404, 0x0c04, 0x1004, 0x1404, 0xe0200804] {
+            assert!(is_chinese_layout(HKL(layout as _)));
+        }
+        for layout in [0usize, 0x0409, 0x0809, 0x0419, 0x0411, 0x0412] {
+            assert!(!is_chinese_layout(HKL(layout as _)));
+        }
     }
 }

@@ -10,6 +10,10 @@ permission is needed. Launch WinCaps from the Start menu. You can also run
 `wincaps.exe` directly without installing.
 
 Exit other CapsLock remapping tools first.
+WinCaps only remaps CapsLock when the foreground window uses a Chinese input
+language. Other input languages keep normal CapsLock behavior. A Chinese input
+method's internal English mode still counts as Chinese, so tapping can switch
+back. Switching to a non-Chinese input language cancels a pending gesture.
 Your input method must support **Ctrl+Space** for switching Chinese/English;
 WinCaps sends this shortcut without changing your input method settings.
 
