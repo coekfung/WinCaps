@@ -3,6 +3,7 @@ name = "wincaps"
 version = "0.1.1"
 edition = "2024"
 description = "A lightweight native Windows CapsLock utility"
+license = "MIT"
 publish = false
 
 [target.'cfg(windows)'.dependencies]
