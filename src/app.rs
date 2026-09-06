@@ -176,14 +176,19 @@ fn tooltip(tray: &mut NOTIFYICONDATAW, paused: bool) {
 }
 
 fn tray_icon() -> Result<HICON> {
-    // A monochrome Caps Lock arrow inverts the tray background in either theme.
-    let rows: [u16; 16] = [
-        0, 0x0180, 0x03c0, 0x07e0, 0x0ff0, 0x1ff8, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0,
-        0x07e0, 0x07e0, 0, 0,
-    ];
-    let pixels: Vec<u8> = rows.into_iter().flat_map(u16::to_be_bytes).collect();
-    // SAFETY: Both masks contain 16 word-aligned rows for a 16 x 16 monochrome icon.
-    unsafe { CreateIcon(None, 16, 16, 1, 1, [255; 32].as_ptr(), pixels.as_ptr()) }
+    // The single-image ICO has a 6-byte header and a 16-byte directory entry.
+    let image = &include_bytes!("../assets/tray.ico")[22..];
+    // SAFETY: The embedded resource contains a complete 32-bit icon bitmap and mask.
+    unsafe {
+        CreateIconFromResourceEx(
+            image,
+            true,
+            0x00030000,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
+            LR_DEFAULTCOLOR,
+        )
+    }
 }
 
 unsafe extern "system" fn window_proc(
