@@ -2,6 +2,14 @@ use std::{env, path::PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/app.manifest");
+    println!("cargo:rerun-if-changed=assets/tray.ico");
+
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        winresource::WindowsResource::new()
+            .set_icon("assets/tray.ico")
+            .compile()
+            .expect("Failed to compile Windows icon resources");
+    }
 
     let target = env::var("TARGET").expect("Cargo must provide TARGET");
     if target.ends_with("-pc-windows-msvc") {

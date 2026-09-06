@@ -22,6 +22,7 @@ OutputBaseFilename=WinCaps-{#AppVersion}-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=assets\tray.ico
 
 [Files]
 Source: "target\release\wincaps.exe"; DestDir: "{app}"; Flags: ignoreversion

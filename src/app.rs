@@ -176,18 +176,18 @@ fn tooltip(tray: &mut NOTIFYICONDATAW, paused: bool) {
 }
 
 fn tray_icon() -> Result<HICON> {
-    // The single-image ICO has a 6-byte header and a 16-byte directory entry.
-    let image = &include_bytes!("../assets/tray.ico")[22..];
-    // SAFETY: The embedded resource contains a complete 32-bit icon bitmap and mask.
+    // SAFETY: Resource 1 is embedded by build.rs. LoadImageW selects the closest
+    // size and returns an owned icon, released by the tray cleanup code.
     unsafe {
-        CreateIconFromResourceEx(
-            image,
-            true,
-            0x00030000,
+        let icon = LoadImageW(
+            Some(GetModuleHandleW(None)?.into()),
+            PCWSTR(1usize as *const u16),
+            IMAGE_ICON,
             GetSystemMetrics(SM_CXSMICON),
             GetSystemMetrics(SM_CYSMICON),
             LR_DEFAULTCOLOR,
-        )
+        )?;
+        Ok(HICON(icon.0))
     }
 }
 
