@@ -6,6 +6,13 @@
 AppId=WinCaps
 AppName=WinCaps
 AppVersion={#AppVersion}
+AppPublisher=Zhuofeng Wang
+AppCopyright=Copyright (c) 2026 Zhuofeng Wang
+VersionInfoCompany=Zhuofeng Wang
+VersionInfoDescription=WinCaps Setup
+VersionInfoProductName=WinCaps
+VersionInfoVersion={#AppVersion}
+VersionInfoProductVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\WinCaps
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os

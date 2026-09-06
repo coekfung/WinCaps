@@ -7,8 +7,14 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         winresource::WindowsResource::new()
             .set_icon("assets/tray.ico")
+            .set("ProductName", "WinCaps")
+            .set("FileDescription", "WinCaps - CapsLock utility")
+            .set("CompanyName", "Zhuofeng Wang")
+            .set("LegalCopyright", "Copyright (c) 2026 Zhuofeng Wang")
+            .set("OriginalFilename", "wincaps.exe")
+            .set("InternalName", "wincaps")
             .compile()
-            .expect("Failed to compile Windows icon resources");
+            .expect("Failed to compile Windows resources");
     }
 
     let target = env::var("TARGET").expect("Cargo must provide TARGET");

@@ -5,7 +5,7 @@ Requires Windows 11 22H2 (Build 22621) or later, x64.
 
 ## Use
 
-Run `WinCaps-0.1.0-Setup.exe` to install for your Windows account; no administrator
+Run `WinCaps-0.1.1-Setup.exe` to install for your Windows account; no administrator
 permission is needed. Launch WinCaps from the Start menu. You can also run
 `wincaps.exe` directly without installing.
 
