@@ -17,11 +17,12 @@ use windows::{
 
 pub const REDRAW: u32 = WM_APP + 4;
 const DISPLAY_MS: u32 = 800;
+const CARD_SIZE: u32 = 120;
 
 pub struct Osd {
     window: HWND,
     target: Option<ID2D1HwndRenderTarget>,
-    format: IDWriteTextFormat,
+    formats: [IDWriteTextFormat; 3],
     caps: bool,
 }
 
@@ -50,8 +51,8 @@ impl Osd {
                 WS_POPUP,
                 0,
                 0,
-                240,
-                56,
+                CARD_SIZE as i32,
+                CARD_SIZE as i32,
                 Some(owner),
                 None,
                 Some(instance.into()),
@@ -80,22 +81,29 @@ impl Osd {
                         cyBottomHeight: -1,
                     },
                 )?;
-                let target = create_target(window)?;
                 let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-                let format = write.CreateTextFormat(
-                    w!("Segoe UI"),
-                    None,
-                    DWRITE_FONT_WEIGHT_MEDIUM,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    14.0,
-                    w!("en-US"),
-                )?;
-                format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                let text_format = |size, weight| -> Result<IDWriteTextFormat> {
+                    let format = write.CreateTextFormat(
+                        w!("Segoe UI"),
+                        None,
+                        weight,
+                        DWRITE_FONT_STYLE_NORMAL,
+                        DWRITE_FONT_STRETCH_NORMAL,
+                        size,
+                        w!("en-US"),
+                    )?;
+                    format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                    format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                    Ok(format)
+                };
                 Ok(Self {
                     window,
-                    target: Some(target),
-                    format,
+                    target: None,
+                    formats: [
+                        text_format(40.0, DWRITE_FONT_WEIGHT_MEDIUM)?,
+                        text_format(12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+                        text_format(11.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+                    ],
                     caps: false,
                 })
             })();
@@ -120,6 +128,8 @@ impl Osd {
             )
             .ok()?;
             let work = monitor.rcWork;
+            self.cloak(true)?;
+            // Move to the primary monitor before reading its window DPI.
             SetWindowPos(
                 self.window,
                 None,
@@ -130,20 +140,30 @@ impl Osd {
                 SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
             )?;
             let dpi = GetDpiForWindow(self.window);
-            let width = (240 * dpi / 96) as i32;
-            let height = (56 * dpi / 96) as i32;
+            let size = (CARD_SIZE * dpi / 96) as i32;
             SetWindowPos(
                 self.window,
                 Some(HWND_TOPMOST),
-                work.left + (work.right - work.left - width) / 2,
-                work.bottom - height - (24 * dpi / 96) as i32,
-                width,
-                height,
+                work.left + (work.right - work.left - size) / 2,
+                work.bottom - size - (24 * dpi / 96) as i32,
+                size,
+                size,
                 SWP_NOACTIVATE,
             )?;
-            self.draw()?;
-            SetWindowLongPtrW(self.window, GWLP_USERDATA, GetTickCount() as isize);
             let _ = ShowWindow(self.window, SW_SHOWNOACTIVATE);
+            let _ = SendMessageW(
+                self.window,
+                WM_NCACTIVATE,
+                Some(WPARAM(1)),
+                Some(LPARAM(-1)),
+            );
+            // Prepare the composed frame before exposing the window.
+            if let Err(error) = self.draw().and_then(|_| DwmFlush()) {
+                self.hide();
+                return Err(error);
+            }
+            self.cloak(false)?;
+            SetWindowLongPtrW(self.window, GWLP_USERDATA, GetTickCount() as isize);
             if SetTimer(Some(self.window), 1, DISPLAY_MS, None) == 0 {
                 self.hide();
             }
@@ -152,6 +172,10 @@ impl Osd {
     }
 
     pub fn draw(&mut self) -> Result<()> {
+        // SAFETY: The window is owned by this UI thread.
+        if !unsafe { IsWindowVisible(self.window) }.as_bool() {
+            return Ok(());
+        }
         let mut retry = true;
         loop {
             let result = self.draw_once();
@@ -178,10 +202,14 @@ impl Osd {
             let target = self.target.as_ref().unwrap();
             let mut client = RECT::default();
             GetClientRect(self.window, &mut client)?;
-            target.Resize(&D2D_SIZE_U {
+            let size = D2D_SIZE_U {
                 width: client.right as u32,
                 height: client.bottom as u32,
-            })?;
+            };
+            let current = target.GetPixelSize();
+            if current.width != size.width || current.height != size.height {
+                target.Resize(&size)?;
+            }
             let dpi = GetDpiForWindow(self.window) as f32;
             target.SetDpi(dpi, dpi);
             let mut light: u32 = 1;
@@ -233,41 +261,45 @@ impl Osd {
             } else {
                 D2D1_COLOR_F::default()
             }));
-            let icon: Vec<u16> = if self.caps { "A" } else { "a" }.encode_utf16().collect();
-            target.DrawText(
-                &icon,
-                &self.format,
-                &D2D_RECT_F {
-                    left: 20.0,
-                    top: 0.0,
-                    right: 42.0,
-                    bottom: 56.0,
-                },
-                &brush,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
-            let text: Vec<u16> = if self.caps {
-                "Caps Lock enabled"
-            } else {
-                "Caps Lock disabled"
+            let lines = [
+                (if self.caps { w!("A") } else { w!("a") }, 8.0, 64.0),
+                (w!("Caps Lock"), 66.0, 85.0),
+                (if self.caps { w!("On") } else { w!("Off") }, 85.0, 103.0),
+            ];
+            for (index, (text, top, bottom)) in lines.into_iter().enumerate() {
+                brush.SetOpacity(if index == 2 && !high_contrast {
+                    0.65
+                } else {
+                    1.0
+                });
+                target.DrawText(
+                    text.as_wide(),
+                    &self.formats[index],
+                    &D2D_RECT_F {
+                        left: 12.0,
+                        top,
+                        right: CARD_SIZE as f32 - 12.0,
+                        bottom,
+                    },
+                    &brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
             }
-            .encode_utf16()
-            .collect();
-            target.DrawText(
-                &text,
-                &self.format,
-                &D2D_RECT_F {
-                    left: 54.0,
-                    top: 0.0,
-                    right: 224.0,
-                    bottom: 56.0,
-                },
-                &brush,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
             target.EndDraw(None, None)
+        }
+    }
+
+    fn cloak(&self, enabled: bool) -> Result<()> {
+        let enabled = BOOL::from(enabled);
+        // SAFETY: The attribute receives a BOOL for this owned window.
+        unsafe {
+            DwmSetWindowAttribute(
+                self.window,
+                DWMWA_CLOAK,
+                &enabled as *const _ as _,
+                size_of::<BOOL>() as u32,
+            )
         }
     }
 
@@ -318,9 +350,10 @@ unsafe extern "system" fn window_proc(
                 }
                 LRESULT(0)
             }
-            WM_TIMER => {
-                if GetTickCount().wrapping_sub(GetWindowLongPtrW(window, GWLP_USERDATA) as u32)
-                    < DISPLAY_MS
+            WM_TIMER | WM_DPICHANGED | WM_DISPLAYCHANGE => {
+                if message == WM_TIMER
+                    && GetTickCount().wrapping_sub(GetWindowLongPtrW(window, GWLP_USERDATA) as u32)
+                        < DISPLAY_MS
                 {
                     return LRESULT(0);
                 }
@@ -328,12 +361,9 @@ unsafe extern "system" fn window_proc(
                 let _ = ShowWindow(window, SW_HIDE);
                 LRESULT(0)
             }
-            WM_DPICHANGED | WM_DISPLAYCHANGE => {
-                let _ = KillTimer(Some(window), 1);
-                let _ = ShowWindow(window, SW_HIDE);
-                LRESULT(0)
-            }
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            // Keep Acrylic's active appearance without activating the input window.
+            WM_NCACTIVATE => DefWindowProcW(window, message, WPARAM(1), LPARAM(-1)),
             WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
             _ => DefWindowProcW(window, message, wparam, lparam),
         }
@@ -355,8 +385,8 @@ fn create_target(window: HWND) -> Result<ID2D1HwndRenderTarget> {
             &D2D1_HWND_RENDER_TARGET_PROPERTIES {
                 hwnd: window,
                 pixelSize: D2D_SIZE_U {
-                    width: 240,
-                    height: 56,
+                    width: CARD_SIZE,
+                    height: CARD_SIZE,
                 },
                 ..Default::default()
             },

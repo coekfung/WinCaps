@@ -181,7 +181,7 @@ fn tray_icon() -> Result<HICON> {
     unsafe {
         let icon = LoadImageW(
             Some(GetModuleHandleW(None)?.into()),
-            PCWSTR(1usize as *const u16),
+            PCWSTR(std::ptr::without_provenance(1)),
             IMAGE_ICON,
             GetSystemMetrics(SM_CXSMICON),
             GetSystemMetrics(SM_CYSMICON),
