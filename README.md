@@ -1,0 +1,52 @@
+# WinCaps
+
+Tap CapsLock to switch input mode; hold to enable Caps Lock.
+Requires Windows 11 22H2 (Build 22621) or later, x64.
+
+## Use
+
+Run `WinCaps-0.1.0-Setup.exe` to install for your Windows account; no administrator
+permission is needed. Launch WinCaps from the Start menu. You can also run
+`wincaps.exe` directly without installing.
+
+Exit other CapsLock remapping tools first.
+Your input method must support **Ctrl+Space** for switching Chinese/English;
+WinCaps sends this shortcut without changing your input method settings.
+
+| Gesture | Action |
+|---|---|
+| Tap while Caps Lock is off | Send Ctrl+Space |
+| Hold (350 ms by default) | Enable Caps Lock |
+| Tap while Caps Lock is on | Disable Caps Lock without switching input mode |
+| Hold while Caps Lock is on | Leave it enabled |
+
+A brief status card appears when Caps Lock changes, without taking focus.
+Shortcuts that start with Ctrl, Shift, Alt, or Win held pass through normally.
+Remapping may not work in applications running as administrator.
+
+## Tray menu
+
+Right-click the WinCaps icon in the notification area:
+
+- **Pause / Resume** — temporarily restore normal CapsLock behavior.
+- **Hold threshold** — choose 250, 350, or 500 ms.
+- **Show notifications** — turn the status card on or off.
+- **Start at login** — enable or disable automatic startup; off by default.
+- **Exit** — close WinCaps and restore normal CapsLock behavior.
+
+The threshold and notification preference are saved automatically.
+
+## Startup and removal
+
+Startup is enabled through the tray menu. If using the portable executable,
+keep `wincaps.exe` in a permanent folder before enabling **Start at login**.
+After moving it, turn this option off and on again to update the path.
+If Windows Task Manager has disabled the startup entry, re-enable it there.
+
+To upgrade, exit WinCaps and run the new installer; your settings are preserved.
+To uninstall, exit WinCaps and remove it from Windows **Settings > Apps >
+Installed apps**. This also removes its shortcut, startup entry, and preferences.
+
+For the portable version, turn off **Start at login**, choose **Exit**, and delete
+the executable. To also clear saved preferences, delete the registry key
+`HKEY_CURRENT_USER\Software\WinCaps`.
