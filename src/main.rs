@@ -4,10 +4,25 @@ mod app;
 mod keyboard;
 mod osd;
 mod settings;
+mod startup;
 mod state;
 
 fn main() {
-    if let Err(error) = app::run() {
+    let command = std::env::args().nth(1);
+    let maintenance = matches!(
+        command.as_deref(),
+        Some("--refresh-startup" | "--remove-startup")
+    );
+    let result = match command.as_deref() {
+        Some("--refresh-startup") => startup::refresh(),
+        Some("--remove-startup") => startup::set_enabled(false),
+        _ => app::run(),
+    };
+    if let Err(error) = result {
+        if maintenance {
+            eprintln!("Startup configuration failed: {error}");
+            std::process::exit(1);
+        }
         let message: Vec<u16> = format!("WinCaps could not start: {error}\0")
             .encode_utf16()
             .collect();

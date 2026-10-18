@@ -45,11 +45,18 @@ The threshold and notification preference are saved automatically.
 Startup is enabled through the tray menu. If using the portable executable,
 keep `wincaps.exe` in a permanent folder before enabling **Start at login**.
 After moving it, turn this option off and on again to update the path.
-If Windows Task Manager has disabled the startup entry, re-enable it there.
+WinCaps uses a per-user scheduled task with no additional logon delay and no
+administrator privileges. Open `taskschd.msc`, then **Task Scheduler Library >
+WinCaps**, to inspect `Autorun for <user SID>`. Enable or disable startup through
+the tray menu. Battery power does not prevent startup or stop the application.
+
+An existing disabled task remains disabled during upgrades.
+The keyboard worker starts before the status window. If the taskbar is not ready,
+WinCaps keeps handling keys and retries adding its tray icon every second.
 
 To upgrade, exit WinCaps and run the new installer; your settings are preserved.
 To uninstall, exit WinCaps and remove it from Windows **Settings > Apps >
-Installed apps**. This also removes its shortcut, startup entry, and preferences.
+Installed apps**. This also removes its shortcut, startup task, and preferences.
 
 For the portable version, turn off **Start at login**, choose **Exit**, and delete
 the executable. To also clear saved preferences, delete the registry key

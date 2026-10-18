@@ -38,17 +38,36 @@ Source: "target\release\wincaps.exe"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{autoprograms}\WinCaps"; Filename: "{app}\wincaps.exe"
 
 [Registry]
-; Preserve an existing startup preference while updating the executable path.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WinCaps"; ValueData: """{app}\wincaps.exe"""; Flags: uninsdeletevalue; Check: StartupEnabled
-; Also remove startup enabled later through the tray.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "WinCaps"; Flags: dontcreatekey uninsdeletevalue
 Root: HKCU; Subkey: "Software\WinCaps"; Flags: dontcreatekey uninsdeletekey
 
 [Run]
 Filename: "{app}\wincaps.exe"; Description: "Run WinCaps"; Flags: nowait postinstall skipifsilent
 
 [Code]
-function StartupEnabled: Boolean;
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
 begin
-  Result := RegValueExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'WinCaps');
+  if CurStep = ssPostInstall then
+  begin
+    if not Exec(ExpandConstant('{app}\wincaps.exe'), '--refresh-startup', '', SW_HIDE,
+      ewWaitUntilTerminated, ResultCode) then
+      MsgBox('Could not update WinCaps startup configuration.', mbError, MB_OK)
+    else if ResultCode <> 0 then
+      MsgBox('Could not update WinCaps startup configuration.', mbError, MB_OK);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    if not Exec(ExpandConstant('{app}\wincaps.exe'), '--remove-startup', '', SW_HIDE,
+      ewWaitUntilTerminated, ResultCode) then
+      RaiseException('Could not remove WinCaps startup configuration.')
+    else if ResultCode <> 0 then
+      RaiseException('Could not remove the WinCaps startup task. Check that Task Scheduler is available and retry.');
+  end;
 end;

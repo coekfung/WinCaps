@@ -1,7 +1,7 @@
 use crate::{
     keyboard::{self, Worker},
     osd::{self, Osd},
-    settings::{self, HOLD_PRESETS, Settings},
+    settings::{HOLD_PRESETS, Settings},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -26,6 +26,7 @@ const NOTIFICATIONS: usize = 3;
 const STARTUP: usize = 4;
 const HOLD_FIRST: usize = 10;
 const SESSION_TIMER: usize = 1;
+const TRAY_TIMER: usize = 2;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -39,6 +40,7 @@ struct App {
     paused: bool,
     settings: Settings,
     session_registered: bool,
+    tray_added: bool,
 }
 
 pub fn run() -> Result<()> {
@@ -75,8 +77,8 @@ pub fn run() -> Result<()> {
         )?;
         let result = (|| -> Result<()> {
             let settings = Settings::load();
-            let osd = Osd::new(window)?;
             let worker = Worker::start(window, settings.hold_ms)?;
+            let osd = Osd::new(window)?;
             let mut tray = NOTIFYICONDATAW {
                 cbSize: size_of::<NOTIFYICONDATAW>() as u32,
                 hWnd: window,
@@ -87,10 +89,7 @@ pub fn run() -> Result<()> {
                 ..Default::default()
             };
             tooltip(&mut tray, false);
-            if !Shell_NotifyIconW(NIM_ADD, &tray).as_bool() {
-                let _ = DestroyIcon(tray.hIcon);
-                return Err(Error::new(E_FAIL, "Could not add the tray icon"));
-            }
+            let tray_added = add_tray(window, &tray);
             APP.with_borrow_mut(|app| {
                 *app = Some(App {
                     worker,
@@ -99,6 +98,7 @@ pub fn run() -> Result<()> {
                     paused: false,
                     settings,
                     session_registered: register_session(window),
+                    tray_added,
                 })
             });
             let mut message = MSG::default();
@@ -117,16 +117,32 @@ pub fn run() -> Result<()> {
         APP.with_borrow_mut(|app| {
             if let Some(app) = app.take() {
                 let _ = KillTimer(Some(window), SESSION_TIMER);
+                let _ = KillTimer(Some(window), TRAY_TIMER);
                 if app.session_registered {
                     let _ = WTSUnRegisterSessionNotification(window);
                 }
-                let _ = Shell_NotifyIconW(NIM_DELETE, &app.tray);
+                if app.tray_added {
+                    let _ = Shell_NotifyIconW(NIM_DELETE, &app.tray);
+                }
                 let _ = DestroyIcon(app.tray.hIcon);
                 drop(app);
             }
         });
         let _ = DestroyWindow(window);
         result
+    }
+}
+
+fn add_tray(window: HWND, tray: &NOTIFYICONDATAW) -> bool {
+    // SAFETY: The UI thread owns the window, icon, and retry timer.
+    unsafe {
+        let added = Shell_NotifyIconW(NIM_ADD, tray).as_bool();
+        if added {
+            let _ = KillTimer(Some(window), TRAY_TIMER);
+        } else if SetTimer(Some(window), TRAY_TIMER, 1000, None) == 0 {
+            eprintln!("Could not schedule tray retry");
+        }
+        added
     }
 }
 
@@ -200,6 +216,13 @@ unsafe extern "system" fn window_proc(
     // SAFETY: All handles belong to this UI thread; menu tracking runs without a borrowed App.
     unsafe {
         match message {
+            WM_TIMER if wparam.0 == TRAY_TIMER => APP.with_borrow_mut(|app| {
+                if let Some(app) = app
+                    && !app.tray_added
+                {
+                    app.tray_added = add_tray(window, &app.tray);
+                }
+            }),
             WM_TIMER if wparam.0 == SESSION_TIMER => APP.with_borrow_mut(|app| {
                 if let Some(app) = app
                     && !app.session_registered
@@ -237,7 +260,7 @@ unsafe extern "system" fn window_proc(
                         NOTIFICATIONS,
                         w!("Show notifications"),
                     );
-                    let startup = settings::startup_enabled();
+                    let startup = crate::startup::enabled();
                     let flags = match startup {
                         Ok(enabled) => MF_STRING | checked(enabled),
                         Err(_) => MF_STRING | MF_GRAYED,
@@ -277,8 +300,8 @@ unsafe extern "system" fn window_proc(
                 }
             }),
             WM_COMMAND if wparam.0 == STARTUP => {
-                let result =
-                    settings::startup_enabled().and_then(|enabled| settings::set_startup(!enabled));
+                let result = crate::startup::enabled()
+                    .and_then(|enabled| crate::startup::set_enabled(!enabled));
                 report_setting_error(window, result);
             }
             WM_COMMAND
@@ -337,9 +360,9 @@ unsafe extern "system" fn window_proc(
                 }
             }),
             _ if message != 0 && message == TASKBAR_CREATED.get() => {
-                APP.with_borrow(|app| {
+                APP.with_borrow_mut(|app| {
                     if let Some(app) = app {
-                        let _ = Shell_NotifyIconW(NIM_ADD, &app.tray);
+                        app.tray_added = add_tray(window, &app.tray);
                     }
                 });
                 return DefWindowProcW(window, message, wparam, lparam);
