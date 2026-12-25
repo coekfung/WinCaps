@@ -28,6 +28,12 @@ A brief status card appears when Caps Lock changes, without taking focus.
 Shortcuts that start with Ctrl, Shift, Alt, or Win held pass through normally.
 Remapping may not work in applications running as administrator.
 
+WinCaps automatically pauses when you connect to this Windows session over
+Remote Desktop (RDP), including when WinCaps starts inside an RDP session.
+CapsLock passes through normally, and the tray menu shows **Paused (RDP session)**.
+Returning to the local console restores your previous Pause / Resume choice.
+Opening an RDP client on this computer to connect elsewhere has no effect.
+
 ## Tray menu
 
 Right-click the WinCaps icon in the notification area:

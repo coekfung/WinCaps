@@ -37,10 +37,49 @@ struct App {
     worker: Worker,
     osd: Osd,
     tray: NOTIFYICONDATAW,
-    paused: bool,
+    pause: PauseState,
     settings: Settings,
     session_registered: bool,
     tray_added: bool,
+}
+
+#[derive(Clone, Copy)]
+struct PauseState {
+    manual: bool,
+    rdp: bool,
+}
+
+impl PauseState {
+    fn paused(self) -> bool {
+        self.manual || self.rdp
+    }
+
+    fn toggle(&mut self) {
+        if !self.rdp {
+            self.manual = !self.manual;
+        }
+    }
+}
+
+impl App {
+    fn refresh_session(&mut self) {
+        let rdp = in_rdp_session();
+        let changed = self.pause.rdp != rdp;
+        self.pause.rdp = rdp;
+        self.worker.reset(self.pause.paused());
+        self.osd.hide();
+        if changed {
+            self.update_tooltip();
+        }
+    }
+
+    fn update_tooltip(&mut self) {
+        tooltip(&mut self.tray, self.pause);
+        // SAFETY: The UI thread owns the notification icon and its data.
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &self.tray);
+        }
+    }
 }
 
 pub fn run() -> Result<()> {
@@ -75,9 +114,15 @@ pub fn run() -> Result<()> {
             Some(instance.into()),
             None,
         )?;
+        // Subscribe before the initial query so a connection change cannot be missed.
+        let session_registered = register_session(window);
         let result = (|| -> Result<()> {
             let settings = Settings::load();
-            let worker = Worker::start(window, settings.hold_ms)?;
+            let pause = PauseState {
+                manual: false,
+                rdp: in_rdp_session(),
+            };
+            let worker = Worker::start(window, settings.hold_ms, pause.paused())?;
             let osd = Osd::new(window)?;
             let mut tray = NOTIFYICONDATAW {
                 cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -88,16 +133,16 @@ pub fn run() -> Result<()> {
                 hIcon: tray_icon()?,
                 ..Default::default()
             };
-            tooltip(&mut tray, false);
+            tooltip(&mut tray, pause);
             let tray_added = add_tray(window, &tray);
             APP.with_borrow_mut(|app| {
                 *app = Some(App {
                     worker,
                     osd,
                     tray,
-                    paused: false,
+                    pause,
                     settings,
-                    session_registered: register_session(window),
+                    session_registered,
                     tray_added,
                 })
             });
@@ -115,12 +160,15 @@ pub fn run() -> Result<()> {
             Ok(())
         })();
         APP.with_borrow_mut(|app| {
+            let _ = KillTimer(Some(window), SESSION_TIMER);
+            if app
+                .as_ref()
+                .map_or(session_registered, |app| app.session_registered)
+            {
+                let _ = WTSUnRegisterSessionNotification(window);
+            }
             if let Some(app) = app.take() {
-                let _ = KillTimer(Some(window), SESSION_TIMER);
                 let _ = KillTimer(Some(window), TRAY_TIMER);
-                if app.session_registered {
-                    let _ = WTSUnRegisterSessionNotification(window);
-                }
                 if app.tray_added {
                     let _ = Shell_NotifyIconW(NIM_DELETE, &app.tray);
                 }
@@ -148,6 +196,33 @@ fn add_tray(window: HWND, tray: &NOTIFYICONDATAW) -> bool {
 
 fn checked(value: bool) -> MENU_ITEM_FLAGS {
     if value { MF_CHECKED } else { MF_UNCHECKED }
+}
+
+fn in_rdp_session() -> bool {
+    // SAFETY: WTSClientProtocolType returns a USHORT for this process's session.
+    // Check its size before reading and free the WTS allocation even on a short result.
+    unsafe {
+        let mut buffer = PWSTR::null();
+        let mut bytes = 0;
+        if WTSQuerySessionInformationW(
+            None,
+            WTS_CURRENT_SESSION,
+            WTSClientProtocolType,
+            &mut buffer,
+            &mut bytes,
+        )
+        .is_ok()
+            && !buffer.is_null()
+        {
+            let protocol = (bytes as usize >= size_of::<u16>()).then(|| buffer.0.read_unaligned());
+            WTSFreeMemory(buffer.0.cast());
+            if let Some(protocol) = protocol {
+                return u32::from(protocol) == WTS_PROTOCOL_TYPE_RDP;
+            }
+        }
+        // Remote Desktop Services may still be starting at login.
+        GetSystemMetrics(SM_REMOTESESSION) != 0
+    }
 }
 
 fn register_session(window: HWND) -> bool {
@@ -179,9 +254,11 @@ fn report_setting_error(window: HWND, result: Result<()>) {
     }
 }
 
-fn tooltip(tray: &mut NOTIFYICONDATAW, paused: bool) {
+fn tooltip(tray: &mut NOTIFYICONDATAW, pause: PauseState) {
     tray.szTip.fill(0);
-    let text = if paused {
+    let text = if pause.rdp {
+        "WinCaps - paused (RDP session)"
+    } else if pause.manual {
         "WinCaps - paused"
     } else {
         "WinCaps - active"
@@ -228,20 +305,25 @@ unsafe extern "system" fn window_proc(
                     && !app.session_registered
                 {
                     app.session_registered = register_session(window);
+                    if app.session_registered {
+                        app.refresh_session();
+                    }
                 }
             }),
             TRAY if lparam.0 as u32 == WM_RBUTTONUP || lparam.0 as u32 == WM_CONTEXTMENU => {
-                let (paused, hold_ms, notifications) = APP.with_borrow(|app| {
+                let (pause, hold_ms, notifications) = APP.with_borrow(|app| {
                     let app = app.as_ref().unwrap();
-                    (app.paused, app.settings.hold_ms, app.settings.notifications)
+                    (app.pause, app.settings.hold_ms, app.settings.notifications)
                 });
                 if let Ok(menu) = CreatePopupMenu() {
-                    let _ = AppendMenuW(
-                        menu,
-                        MF_STRING,
-                        TOGGLE,
-                        if paused { w!("Resume") } else { w!("Pause") },
-                    );
+                    let (flags, label) = if pause.rdp {
+                        (MF_STRING | MF_GRAYED, w!("Paused (RDP session)"))
+                    } else if pause.manual {
+                        (MF_STRING, w!("Resume"))
+                    } else {
+                        (MF_STRING, w!("Pause"))
+                    };
+                    let _ = AppendMenuW(menu, flags, TOGGLE, label);
                     if let Ok(holds) = CreatePopupMenu() {
                         for (index, value) in HOLD_PRESETS.into_iter().enumerate() {
                             let label = HSTRING::from(format!("{value} ms"));
@@ -292,11 +374,10 @@ unsafe extern "system" fn window_proc(
             }
             WM_COMMAND if wparam.0 == TOGGLE => APP.with_borrow_mut(|app| {
                 if let Some(app) = app {
-                    app.paused = !app.paused;
-                    app.worker.pause(app.paused);
+                    app.pause.toggle();
+                    app.worker.pause(app.pause.paused());
                     app.osd.hide();
-                    tooltip(&mut app.tray, app.paused);
-                    let _ = Shell_NotifyIconW(NIM_MODIFY, &app.tray);
+                    app.update_tooltip();
                 }
             }),
             WM_COMMAND if wparam.0 == STARTUP => {
@@ -332,10 +413,9 @@ unsafe extern "system" fn window_proc(
                         PBT_APMSUSPEND | PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND
                     ) =>
             {
-                APP.with_borrow(|app| {
+                APP.with_borrow_mut(|app| {
                     if let Some(app) = app {
-                        app.worker.reset();
-                        app.osd.hide();
+                        app.refresh_session();
                     }
                 });
                 return LRESULT(1);
@@ -347,7 +427,7 @@ unsafe extern "system" fn window_proc(
             }),
             keyboard::CAPS_CHANGED => APP.with_borrow_mut(|app| {
                 if let Some(app) = app
-                    && !app.paused
+                    && !app.pause.paused()
                     && app.settings.notifications
                     && let Err(error) = app.osd.show(wparam.0 != 0)
                 {
@@ -377,6 +457,25 @@ unsafe extern "system" fn window_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rdp_pause_preserves_the_local_choice() {
+        for manual in [false, true] {
+            let mut pause = PauseState { manual, rdp: false };
+            assert_eq!(pause.paused(), manual);
+
+            pause.rdp = true;
+            assert!(pause.paused());
+            // A command from a menu opened before the switch must not change the local choice.
+            pause.toggle();
+            assert!(pause.paused());
+
+            pause.rdp = false;
+            assert_eq!(pause.paused(), manual);
+            pause.toggle();
+            assert_eq!(pause.paused(), !manual);
+        }
+    }
 
     #[test]
     fn window_callbacks_allow_borrowed_app() {

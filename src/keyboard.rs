@@ -31,13 +31,32 @@ struct Keyboard {
     hold_ms: u32,
 }
 
+impl Keyboard {
+    fn new(window: HWND, ui: HWND, hold_ms: u32, paused: bool) -> Self {
+        Self {
+            window,
+            ui,
+            press: None,
+            foreground: HWND::default(),
+            paused,
+            passthrough: false,
+            confirming: None,
+            hold_ms,
+        }
+    }
+
+    fn reset(&mut self, paused: bool) {
+        *self = Self::new(self.window, self.ui, self.hold_ms, paused);
+    }
+}
+
 pub struct Worker {
     window: HWND,
     thread: Option<thread::JoinHandle<()>>,
 }
 
 impl Worker {
-    pub fn start(ui: HWND, hold_ms: u32) -> Result<Self> {
+    pub fn start(ui: HWND, hold_ms: u32, paused: bool) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel(1);
         let ui = ui.0 as usize;
         let thread = thread::spawn(move || {
@@ -69,16 +88,7 @@ impl Worker {
                         None,
                     )?;
                     STATE.with_borrow_mut(|state| {
-                        *state = Some(Keyboard {
-                            window,
-                            ui: HWND(ui as _),
-                            press: None,
-                            foreground: HWND::default(),
-                            paused: false,
-                            passthrough: false,
-                            confirming: None,
-                            hold_ms,
-                        })
+                        *state = Some(Keyboard::new(window, HWND(ui as _), hold_ms, paused));
                     });
                     match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), Some(instance.into()), 0) {
                         Ok(hook) => Ok((window, hook)),
@@ -133,10 +143,10 @@ impl Worker {
         }
     }
 
-    pub fn reset(&self) {
-        // SAFETY: Session transitions discard gestures whose release may never arrive.
+    pub fn reset(&self, paused: bool) {
+        // SAFETY: The worker applies the new pause state and discards stale gestures together.
         unsafe {
-            let _ = PostMessageW(Some(self.window), RESET, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(self.window), RESET, WPARAM(paused as usize), LPARAM(0));
         }
     }
 }
@@ -390,10 +400,7 @@ unsafe extern "system" fn window_proc(
                 state.as_mut().unwrap().hold_ms = wparam.0 as u32;
             }),
             RESET => STATE.with_borrow_mut(|state| {
-                let state = state.as_mut().unwrap();
-                state.press = None;
-                state.passthrough = false;
-                state.confirming = None;
+                state.as_mut().unwrap().reset(wparam.0 != 0);
                 let _ = KillTimer(Some(window), HOLD_TIMER);
                 let _ = KillTimer(Some(window), CONFIRM_TIMER);
             }),
@@ -407,6 +414,23 @@ unsafe extern "system" fn window_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_switch_discards_pending_input_and_keeps_the_threshold() {
+        let mut keyboard = Keyboard::new(HWND::default(), HWND::default(), 500, false);
+        keyboard.press = Some(Press::new(0, false, keyboard.hold_ms));
+        keyboard.confirming = Some(true);
+        keyboard.reset(true);
+        assert!(keyboard.paused);
+        assert!(keyboard.press.is_none());
+        assert!(keyboard.confirming.is_none());
+
+        keyboard.passthrough = true;
+        keyboard.reset(false);
+        assert!(!keyboard.paused);
+        assert!(!keyboard.passthrough);
+        assert_eq!(keyboard.hold_ms, 500);
+    }
 
     #[test]
     fn chinese_input_languages() {
